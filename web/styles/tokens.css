@@ -1,0 +1,44 @@
+/* CRAWLER FLOW — Midnight Navy & Multi-Channel Stream Tokens */
+:root {
+  --bg-canvas: #090E1A;
+  --bg-nav: rgba(11, 17, 30, 0.92);
+  --bg-card: #101726;
+  --bg-card-glass: rgba(16, 23, 38, 0.86);
+  --bg-elevated: rgba(23, 33, 54, 0.78);
+  --bg-elevated-hover: rgba(31, 44, 71, 0.92);
+  --bg-overlay: rgba(8, 12, 23, 0.95);
+
+  --ink-primary: #F1F5F9;
+  --ink-secondary: #B8C5D6;
+  --ink-muted: #75849A;
+
+  --border-hairline: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(56, 189, 248, 0.34);
+  --border-specular: rgba(226, 232, 240, 0.08);
+
+  --accent-cyan: #22D3EE;
+  --accent-sky: #38BDF8;
+  --accent-indigo: #818CF8;
+  --accent-violet: #A855F7;
+
+  --status-nominal: #10B981;
+  --status-nominal-bright: #34D399;
+  --status-nominal-soft: rgba(16, 185, 129, 0.15);
+
+  --status-amber: #F59E0B;
+  --status-amber-bright: #FBBF24;
+  --status-amber-soft: rgba(245, 158, 11, 0.15);
+
+  --status-crimson: #F43F5E;
+  --status-crimson-bright: #FB7185;
+  --status-crimson-soft: rgba(244, 63, 94, 0.16);
+
+  --font-sans: 'Geist', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --glass-blur: blur(14px);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}

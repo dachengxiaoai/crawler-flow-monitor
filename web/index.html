@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CRAWLER FLOW | 本地数据流转与任务监控平台</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles/tokens.css" />
+    <link rel="stylesheet" href="/static/styles/dashboard.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Top Navigation Bar -->
+      <header class="top-navbar">
+        <div class="brand-group">
+          <div class="brand-logo">
+            <svg class="brand-icon" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <circle cx="8" cy="10" r="3" fill="#38BDF8" />
+              <circle cx="8" cy="22" r="3" fill="#818CF8" />
+              <circle cx="16" cy="16" r="3.5" fill="#22D3EE" />
+              <circle cx="24" cy="10" r="3" fill="#34D399" />
+              <circle cx="24" cy="22" r="3" fill="#A855F7" />
+              <path d="M10.5 11.5L13.5 14.5M10.5 20.5L13.5 17.5M18.5 14.5L21.5 11.5M18.5 17.5L21.5 20.5" stroke="#64748B" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+            <div>
+              <h1 class="brand-name">CRAWLER FLOW</h1>
+              <div class="brand-sub">本地数据流转与任务监控平台</div>
+            </div>
+          </div>
+
+          <nav class="nav-tabs" role="tablist" aria-label="Task category filter">
+            <button type="button" class="nav-tab active" data-cat="all">
+              <span class="nav-tab-cn">全局总览</span>
+              <span class="nav-tab-en">All Streams</span>
+            </button>
+            <button type="button" class="nav-tab" data-cat="crawler">
+              <span class="nav-tab-cn">爬虫采集</span>
+              <span class="nav-tab-en">Crawlers</span>
+            </button>
+            <button type="button" class="nav-tab" data-cat="etl_sync">
+              <span class="nav-tab-cn">数据同步</span>
+              <span class="nav-tab-en">ETL Sync</span>
+            </button>
+            <button type="button" class="nav-tab" data-cat="llm_extract">
+              <span class="nav-tab-cn">模型抽取</span>
+              <span class="nav-tab-en">AI Models</span>
+            </button>
+            <button type="button" class="nav-tab" data-cat="batch_script">
+              <span class="nav-tab-cn">批处理脚本</span>
+              <span class="nav-tab-en">Batch Jobs</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="nav-right">
+          <span id="sse-badge" class="live-pill">
+            <span class="dot emerald pulse"></span>
+            LIVE 1Hz
+          </span>
+          <span id="vital-clock" class="clock-pill">--:--:--</span>
+          <button type="button" id="btn-reset-selection" class="btn" style="display:none;">清除选中</button>
+          <button type="button" id="btn-demo-toggle" class="btn btn-demo-on">DEMO: ON</button>
+          <button type="button" id="btn-open-sdk" class="btn btn-primary">+ 接入脚本</button>
+        </div>
+      </header>
+
+      <!-- 6 Executive KPI Cards Row -->
+      <section class="kpi-grid">
+        <article class="kpi-card">
+          <div class="kpi-head">
+            <div>
+              <div class="kpi-title">实时吞吐流速</div>
+              <div class="kpi-sub">Live Ingestion Rate</div>
+            </div>
+          </div>
+          <div class="kpi-body">
+            <span id="kpi-rps" class="kpi-num cyan">0.0 rec/s</span>
+            <svg class="spark-svg" viewBox="0 0 78 28" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="spark-fill-grad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.4" />
+                  <stop offset="100%" stop-color="#22D3EE" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <polygon id="spark-area" fill="url(#spark-fill-grad)" points="0,28 78,28" />
+              <polyline id="spark-line" fill="none" stroke="#22D3EE" stroke-width="1.8" points="0,24 78,24" />
+            </svg>
+          </div>
+          <div class="kpi-foot">
+            <span>近 24 秒实时采样波动</span>
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-head">
+            <div>
+              <div class="kpi-title">流转健康指数</div>
+              <div class="kpi-sub">Pipeline Health Score</div>
+            </div>
+          </div>
+          <div class="kpi-body">
+            <span id="kpi-success" class="kpi-num emerald">100.0%</span>
+            <svg class="ring-gauge" viewBox="0 0 36 36" aria-hidden="true">
+              <circle class="ring-track" cx="18" cy="18" r="14"></circle>
+              <circle id="ring-health" class="ring-fill" cx="18" cy="18" r="14" stroke-dasharray="87.96" stroke-dashoffset="0"></circle>
+            </svg>
+          </div>
+          <div class="kpi-foot">
+            <span id="kpi-health-note">成功写入占总处理比例</span>
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-head">
+            <div>
+              <div class="kpi-title">活跃任务通道</div>
+              <div class="kpi-sub">Active Task Channels</div>
+            </div>
+          </div>
+          <div class="kpi-body">
+            <span id="kpi-active" class="kpi-num">0 / 0</span>
+          </div>
+          <div>
+            <div class="kpi-bar-track">
+              <div id="bar-active" class="kpi-bar-cyan" style="width:0%"></div>
+            </div>
+            <div class="kpi-foot" style="margin-top:5px;">
+              <span id="kpi-attention">0 个需关注 / 重试</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-head">
+            <div>
+              <div class="kpi-title">累计处理数据集</div>
+              <div class="kpi-sub">Total Records Processed</div>
+            </div>
+          </div>
+          <div class="kpi-body">
+            <span id="kpi-processed" class="kpi-num emerald">0</span>
+          </div>
+          <div>
+            <div class="kpi-bar-track">
+              <div id="bar-processed" class="kpi-bar-emerald" style="width:100%"></div>
+            </div>
+            <div class="kpi-foot" style="margin-top:5px;">
+              <span id="kpi-ok-err">成功 0 · 隔离 0</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-head">
+            <div>
+              <div class="kpi-title">本机算力与内存</div>
+              <div class="kpi-sub">Host CPU &amp; Memory</div>
+            </div>
+          </div>
+          <div class="kpi-body">
+            <span id="kpi-cpu" class="kpi-num">--%</span>
+            <span id="kpi-mem" class="mono" style="font-size:11.5px;color:var(--ink-secondary)">-- GB</span>
+          </div>
+          <div>
+            <div class="kpi-bar-track">
+              <div id="bar-cpu" class="kpi-bar-indigo" style="width:0%"></div>
+            </div>
+            <div class="kpi-foot" style="margin-top:5px;">
+              <span id="kpi-mem-pct">内存占用 --%</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-head">
+            <div>
+              <div class="kpi-title">异常与进程雷达</div>
+              <div class="kpi-sub">Anomalies &amp; OS Radar</div>
+            </div>
+          </div>
+          <div class="kpi-body">
+            <span id="kpi-incidents" class="kpi-num amber">0</span>
+            <span id="kpi-procs-badge" class="status-tag tracked">TRACKED 0</span>
+          </div>
+          <div class="kpi-foot">
+            <span id="kpi-unreg">未注册本地脚本 0 个</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- Full-Width Hero Topology Card -->
+      <section class="card-panel">
+        <div class="card-header">
+          <div class="card-title-group">
+            <h2 class="card-title">数据全生命周期流转矩阵</h2>
+            <span class="card-subtitle">Data Pipeline Lifecycle &amp; Real-Time Vector Flow</span>
+          </div>
+          <div class="card-actions">
+            <span id="flow-meta" class="card-subtitle">0 NODES / 0 STREAMLINES</span>
+          </div>
+        </div>
+
+        <div class="tier-strip">
+          <div class="tier-strip-item">
+            <span class="tier-cn">数据源接入层</span>
+            <span class="tier-en">Data Source Ingestion</span>
+          </div>
+          <div class="tier-strip-item">
+            <span class="tier-cn">采集与执行节点</span>
+            <span class="tier-en">Workers &amp; Collectors</span>
+          </div>
+          <div class="tier-strip-item">
+            <span class="tier-cn">模型推理与解析层</span>
+            <span class="tier-en">Models &amp; Parsers</span>
+          </div>
+          <div class="tier-strip-item">
+            <span class="tier-cn">目标数据集落库</span>
+            <span class="tier-en">Target Dataset Sinks</span>
+          </div>
+        </div>
+
+        <div class="flow-canvas-wrap">
+          <canvas id="flow-canvas"></canvas>
+          <div id="canvas-tooltip" class="canvas-tooltip"></div>
+        </div>
+
+        <div class="flow-footer">
+          <div class="legend-items">
+            <span class="legend-item"><span class="dot cyan"></span>正常流转</span>
+            <span class="legend-item"><span class="dot emerald"></span>已完成 / 目标落库</span>
+            <span class="legend-item"><span class="dot amber"></span>重试 / 背压</span>
+            <span class="legend-item"><span class="dot crimson"></span>失败 / 异常阻断</span>
+          </div>
+          <span>悬停节点查看速率与任务说明 · 点击节点或下方任务行隔离链路</span>
+        </div>
+      </section>
+
+      <!-- Lower 3-Column Operational Deck -->
+      <section class="lower-deck">
+        <!-- Left: Task Execution Table -->
+        <article class="card-panel deck-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <h2 class="card-title">已注册任务执行明细</h2>
+              <span id="tasks-count" class="card-subtitle">0 TASKS</span>
+            </div>
+            <span class="card-subtitle">悬停任务行查看用途注释</span>
+          </div>
+          <div class="table-wrap">
+            <table class="task-table">
+              <thead>
+                <tr>
+                  <th>任务 / 用途注释</th>
+                  <th>状态</th>
+                  <th>模型 / 引擎</th>
+                  <th>数据集进度</th>
+                  <th>成功 / 失败</th>
+                  <th>流速 &amp; 游标</th>
+                  <th>进程</th>
+                </tr>
+              </thead>
+              <tbody id="tasks-tbody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <!-- Middle: Dataset Completeness / Model Routing (Tabbed) -->
+        <article class="card-panel deck-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <h2 class="card-title">模型与数据集状态</h2>
+            </div>
+            <div class="sub-tab-group" role="tablist">
+              <button type="button" class="sub-tab active" data-mid-tab="datasets">数据集完整度</button>
+              <button type="button" class="sub-tab" data-mid-tab="models">模型路由</button>
+            </div>
+          </div>
+          <div id="mid-panel-body" class="panel-scroll"></div>
+        </article>
+
+        <!-- Right: Failures / OS Process Radar (Tabbed) -->
+        <article class="card-panel deck-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <h2 class="card-title">异常追踪与本地进程</h2>
+            </div>
+            <div class="sub-tab-group" role="tablist">
+              <button type="button" class="sub-tab active" data-right-tab="events">失败异常</button>
+              <button type="button" class="sub-tab" data-right-tab="procs">进程雷达</button>
+            </div>
+          </div>
+          <div id="right-panel-body" class="panel-scroll"></div>
+        </article>
+      </section>
+    </div>
+
+    <!-- Floating Task Purpose Hover Tooltip -->
+    <div id="task-tooltip" class="task-tooltip" role="tooltip"></div>
+
+    <!-- Script Registration Guide Modal -->
+    <div id="sdk-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sdk-modal-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <div class="card-subtitle" style="color:var(--accent-cyan);">SCRIPT REGISTRATION PROTOCOL</div>
+            <h2 id="sdk-modal-title" class="card-title" style="font-size:15px;margin-top:4px;">
+              如何将本地后台爬虫与脚本接入监控大屏
+            </h2>
+          </div>
+          <button type="button" id="btn-close-sdk" class="btn">关闭</button>
+        </div>
+
+        <div>
+          <div class="kpi-sub">方式 1：零改代码 CLI 包装器（支持 --description 写入鼠标悬停任务注释）</div>
+          <pre class="code-block">python monitor_sdk.py wrap \
+  --name "bid_spider" --category crawler \
+  --source "web.ccgp.gov.cn" --dataset "spider-core.craw_bid_info" \
+  --model "Playwright-Stealth-DOM" --expected 5000 \
+  --description "抓取政府采购网招标公告并去重写入核心表" \
+  -- python your_existing_spider.py</pre>
+        </div>
+
+        <div>
+          <div class="kpi-sub">方式 2：Python SDK（支持 description 任务注释、游标与模型速率）</div>
+          <pre class="code-block">from monitor_sdk import MonitorTask
+
+with MonitorTask(
+    name="policy_llm_extractor",
+    category="llm_extract",
+    source_node="49.datacenter-policy-v2",
+    dataset_name="d_policy_enterprise_extract",
+    total_expected=12000,
+    model_name="DeepSeek-V3-0324",
+    model_provider="deepseek-api",
+    description="扫描政策库原文并调用 DeepSeek-V3 结构化抽取申报条件",
+) as task:
+    task.tick(processed_delta=50, success_delta=49, failed_delta=1,
+              current_cursor="id=5050", model_tokens_per_sec=2800)</pre>
+        </div>
+
+        <div>
+          <div class="kpi-sub">方式 3：跨语言 HTTP REST 上报（register 请求携带 description 字段）</div>
+          <pre class="code-block">POST http://127.0.0.1:8765/api/v1/tasks/register
+POST http://127.0.0.1:8765/api/v1/tasks/{task_id}/heartbeat
+POST http://127.0.0.1:8765/api/v1/tasks/{task_id}/event</pre>
+        </div>
+
+        <div>
+          <div class="kpi-sub">立即体验：在另一个终端启动真实独立子进程观察 PID 与流向变化</div>
+          <pre class="code-block">python monitor_sdk.py demo-job --name "real_local_spider" --expected 1200</pre>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/static/js/app.js"></script>
+  </body>
+</html>

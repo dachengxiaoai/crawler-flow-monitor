@@ -1,0 +1,23 @@
+{
+  "projectId": "local-synoptic-telemetry",
+  "title": "Synoptic Atmospheric Telemetry Command",
+  "designSystem": {
+    "name": "Synoptic Atmospheric Telemetry Command",
+    "theme": "dark",
+    "accent": "#22B8CF",
+    "surface": "#111720",
+    "canvas": "#0B0F14",
+    "fonts": {
+      "display": "Geist",
+      "mono": "JetBrains Mono"
+    }
+  },
+  "screens": [
+    {
+      "id": "synoptic-command-center",
+      "title": "Local Pipeline Telemetry Command Center",
+      "deviceType": "DESKTOP",
+      "entry": "web/index.html"
+    }
+  ]
+}
