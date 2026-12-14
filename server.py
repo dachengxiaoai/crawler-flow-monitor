@@ -11,7 +11,9 @@ import asyncio
 import json
 import os
 import random
+import shlex
 import sqlite3
+import subprocess
 import threading
 import time
 from collections import defaultdict
@@ -76,6 +78,9 @@ def init_db() -> None:
                     stage TEXT DEFAULT 'INIT',
                     recent_log TEXT DEFAULT '',
                     description TEXT DEFAULT '',
+                    cwd TEXT DEFAULT '',
+                    restart_cmd TEXT DEFAULT '',
+                    last_error_summary TEXT DEFAULT '',
                     is_simulated INTEGER DEFAULT 0,
                     started_at REAL NOT NULL,
                     updated_at REAL NOT NULL,
@@ -83,10 +88,16 @@ def init_db() -> None:
                 );
                 """
             )
-            try:
-                conn.execute("ALTER TABLE tasks ADD COLUMN description TEXT DEFAULT '';")
-            except sqlite3.OperationalError:
-                pass
+            for alter_col in (
+                "description TEXT DEFAULT ''",
+                "cwd TEXT DEFAULT ''",
+                "restart_cmd TEXT DEFAULT ''",
+                "last_error_summary TEXT DEFAULT ''",
+            ):
+                try:
+                    conn.execute(f"ALTER TABLE tasks ADD COLUMN {alter_col};")
+                except sqlite3.OperationalError:
+                    pass
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS events (
@@ -124,6 +135,43 @@ class TaskRegisterReq(BaseModel):
     dataset_name: str = Field(default="default_dataset")
     total_expected: int = Field(default=0, ge=0)
     description: str = Field(default="", max_length=500)
+    cwd: str = Field(default="", max_length=500)
+    restart_cmd: str = Field(default="", max_length=1000)
+
+
+class TaskReportReq(BaseModel):
+    """Single-call zero-config upsert payload for minimal-cost multi-language reporting."""
+
+    task_id: str = Field(..., min_length=1, max_length=120)
+    name: Optional[str] = Field(default=None, max_length=160)
+    category: str = Field(default="crawler")
+    status: str = Field(default="running")
+    pid: int = Field(default=0, ge=0)
+    cmdline: str = Field(default="")
+    cwd: str = Field(default="")
+    restart_cmd: str = Field(default="")
+    source_node: str = Field(default="local.source")
+    worker_node: Optional[str] = None
+    model_name: str = Field(default="RuleEngine-Direct")
+    model_provider: str = Field(default="local-runtime")
+    target_node: Optional[str] = None
+    dataset_name: str = Field(default="default_dataset")
+    total_expected: Optional[int] = Field(default=None, ge=0)
+    processed_records: Optional[int] = Field(default=None, ge=0)
+    success_records: Optional[int] = Field(default=None, ge=0)
+    failed_records: Optional[int] = Field(default=None, ge=0)
+    skipped_records: Optional[int] = Field(default=None, ge=0)
+    current_cursor: Optional[str] = None
+    bytes_transferred: Optional[int] = Field(default=None, ge=0)
+    rps: Optional[float] = Field(default=None, ge=0.0)
+    model_tokens_per_sec: Optional[float] = Field(default=None, ge=0.0)
+    latency_ms: Optional[float] = Field(default=None, ge=0.0)
+    stage: Optional[str] = None
+    recent_log: Optional[str] = None
+    description: Optional[str] = Field(default=None, max_length=500)
+    error_message: Optional[str] = None
+    error_type: str = Field(default="RUNTIME_ERROR")
+    stack_excerpt: str = Field(default="")
 
 
 class TaskHeartbeatReq(BaseModel):
@@ -449,7 +497,7 @@ class SynopticDemoSimulator:
                         row = conn.execute(
                             "SELECT * FROM tasks WHERE task_id = ?", (bp["task_id"],)
                         ).fetchone()
-                        if not row:
+                        if not row or row["status"] == "stopped":
                             continue
 
                         processed = row["processed_records"]
@@ -965,9 +1013,16 @@ def agent_spec():
         "service_overview_doc": str(BASE_DIR / "docs" / "SERVICE_OVERVIEW.md"),
         "enums": {
             "category": ["crawler", "etl_sync", "llm_extract", "batch_script"],
-            "status": ["running", "retrying", "completed", "failed", "stalled"],
+            "status": ["running", "retrying", "completed", "failed", "stalled", "stopped"],
             "complete_status": ["completed", "failed"],
             "severity": ["error", "warning", "info"],
+        },
+        "sdks": {
+            "python": str(BASE_DIR / "monitor_sdk.py"),
+            "nodejs": str(BASE_DIR / "sdks" / "node" / "crawler_flow.mjs"),
+            "go": str(BASE_DIR / "sdks" / "go" / "crawlerflow.go"),
+            "bash": str(BASE_DIR / "sdks" / "shell" / "crawler_flow.sh"),
+            "powershell": str(BASE_DIR / "sdks" / "shell" / "crawler_flow.ps1"),
         },
         "watchdog": {
             "heartbeat_recommended_interval_sec": 3,
@@ -977,10 +1032,14 @@ def agent_spec():
         "endpoints": {
             "health": "GET /health",
             "agent_spec": "GET /api/v1/agent-spec",
+            "report": "POST /api/v1/tasks/report (single-call upsert)",
             "register": "POST /api/v1/tasks/register",
             "heartbeat": "POST /api/v1/tasks/{task_id}/heartbeat",
             "event": "POST /api/v1/tasks/{task_id}/event",
             "complete": "POST /api/v1/tasks/{task_id}/complete",
+            "stop": "POST /api/v1/tasks/{task_id}/stop",
+            "restart": "POST /api/v1/tasks/{task_id}/restart",
+            "detail": "GET /api/v1/tasks/{task_id}/detail",
             "snapshot": "GET /api/v1/dashboard/snapshot",
             "stream": "GET /api/v1/stream",
         },
@@ -1001,6 +1060,8 @@ def agent_spec():
                     "dataset_name": "string",
                     "total_expected": "integer >= 0",
                     "description": "string (concise task purpose shown on hover tooltip)",
+                    "cwd": "string (working directory for UI one-click restart)",
+                    "restart_cmd": "string (command to relaunch on UI restart; defaults to cmdline)",
                 },
             },
             "heartbeat": {
@@ -1096,8 +1157,8 @@ def register_task(req: TaskRegisterReq):
                     target_node, dataset_name, total_expected, processed_records,
                     success_records, failed_records, skipped_records, current_cursor,
                     bytes_transferred, rps, model_tokens_per_sec, latency_ms,
-                    stage, recent_log, description, is_simulated, started_at, updated_at, completed_at
-                ) VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 'init', 0, 0.0, 0.0, 0.0, 'REGISTERED', 'Registered into synoptic telemetry', ?, 0, ?, ?, NULL)
+                    stage, recent_log, description, cwd, restart_cmd, is_simulated, started_at, updated_at, completed_at
+                ) VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 'init', 0, 0.0, 0.0, 0.0, 'REGISTERED', 'Registered into synoptic telemetry', ?, ?, ?, 0, ?, ?, NULL)
                 ON CONFLICT(task_id) DO UPDATE SET
                     name = excluded.name,
                     category = excluded.category,
@@ -1112,6 +1173,8 @@ def register_task(req: TaskRegisterReq):
                     dataset_name = excluded.dataset_name,
                     total_expected = excluded.total_expected,
                     description = CASE WHEN excluded.description != '' THEN excluded.description ELSE tasks.description END,
+                    cwd = CASE WHEN excluded.cwd != '' THEN excluded.cwd ELSE tasks.cwd END,
+                    restart_cmd = CASE WHEN excluded.restart_cmd != '' THEN excluded.restart_cmd ELSE tasks.restart_cmd END,
                     is_simulated = 0,
                     updated_at = excluded.updated_at,
                     completed_at = NULL
@@ -1130,6 +1193,8 @@ def register_task(req: TaskRegisterReq):
                     req.dataset_name,
                     req.total_expected,
                     req.description,
+                    req.cwd,
+                    req.restart_cmd,
                     now,
                     now,
                 ),
@@ -1210,6 +1275,12 @@ def report_event(task_id: str, req: TaskEventReq):
                     now,
                 ),
             )
+            if req.severity in ("error", "warning") and row:
+                summary_line = f"[{req.error_type}] {req.message}"[:300]
+                conn.execute(
+                    "UPDATE tasks SET last_error_summary = ? WHERE task_id = ?",
+                    (summary_line, task_id),
+                )
             conn.commit()
         finally:
             conn.close()
@@ -1256,6 +1327,367 @@ def complete_task(task_id: str, req: TaskCompleteReq):
         finally:
             conn.close()
     return {"status": final_status, "task_id": task_id}
+
+
+@app.post("/api/v1/tasks/report")
+def report_task_upsert(req: TaskReportReq):
+    """Single-call zero-config endpoint: auto-registers if unknown and applies latest progress."""
+    now = time.time()
+    display_name = req.name or req.task_id
+    worker = req.worker_node or f"worker.{display_name}"
+    target = req.target_node or f"dataset.{req.dataset_name}"
+    with _DB_LOCK:
+        conn = _get_conn()
+        try:
+            existing = conn.execute("SELECT * FROM tasks WHERE task_id = ?", (req.task_id,)).fetchone()
+            if not existing:
+                conn.execute(
+                    """
+                    INSERT INTO tasks (
+                        task_id, name, category, status, pid, cmdline,
+                        source_node, worker_node, model_name, model_provider,
+                        target_node, dataset_name, total_expected, processed_records,
+                        success_records, failed_records, skipped_records, current_cursor,
+                        bytes_transferred, rps, model_tokens_per_sec, latency_ms,
+                        stage, recent_log, description, cwd, restart_cmd, last_error_summary,
+                        is_simulated, started_at, updated_at, completed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, ?, ?, ?)
+                    """,
+                    (
+                        req.task_id,
+                        display_name,
+                        req.category,
+                        req.status,
+                        req.pid,
+                        req.cmdline,
+                        req.source_node,
+                        worker,
+                        req.model_name,
+                        req.model_provider,
+                        target,
+                        req.dataset_name,
+                        req.total_expected or 0,
+                        req.processed_records or 0,
+                        req.success_records or 0,
+                        req.failed_records or 0,
+                        req.skipped_records or 0,
+                        req.current_cursor or "init",
+                        req.bytes_transferred or 0,
+                        req.rps or 0.0,
+                        req.model_tokens_per_sec or 0.0,
+                        req.latency_ms or 0.0,
+                        req.stage or "STREAMING",
+                        req.recent_log or "Auto-registered via /tasks/report",
+                        req.description or "",
+                        req.cwd,
+                        req.restart_cmd,
+                        now,
+                        now,
+                        now if req.status in ("completed", "failed") else None,
+                    ),
+                )
+            else:
+                fields: list[str] = ["updated_at = ?", "status = ?", "is_simulated = 0"]
+                values: list[Any] = [now, req.status]
+                if req.status in ("completed", "failed"):
+                    fields.append("completed_at = ?")
+                    values.append(now)
+                else:
+                    fields.append("completed_at = NULL")
+                optional_map = {
+                    "name": req.name,
+                    "category": req.category if req.name else None,
+                    "pid": req.pid if req.pid > 0 else None,
+                    "cmdline": req.cmdline or None,
+                    "cwd": req.cwd or None,
+                    "restart_cmd": req.restart_cmd or None,
+                    "total_expected": req.total_expected,
+                    "processed_records": req.processed_records,
+                    "success_records": req.success_records,
+                    "failed_records": req.failed_records,
+                    "skipped_records": req.skipped_records,
+                    "current_cursor": req.current_cursor,
+                    "bytes_transferred": req.bytes_transferred,
+                    "rps": req.rps,
+                    "model_tokens_per_sec": req.model_tokens_per_sec,
+                    "latency_ms": req.latency_ms,
+                    "stage": req.stage,
+                    "recent_log": req.recent_log,
+                    "description": req.description,
+                }
+                for col, val in optional_map.items():
+                    if val is not None:
+                        fields.append(f"{col} = ?")
+                        values.append(val)
+                values.append(req.task_id)
+                conn.execute(f"UPDATE tasks SET {', '.join(fields)} WHERE task_id = ?", values)
+
+            if req.error_message:
+                summary_line = f"[{req.error_type}] {req.error_message}"[:300]
+                conn.execute(
+                    """
+                    INSERT INTO events (
+                        task_id, task_name, severity, error_type, stage,
+                        cursor_at_error, message, stack_excerpt, retry_count,
+                        is_simulated, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
+                    """,
+                    (
+                        req.task_id,
+                        display_name,
+                        "error" if req.status == "failed" else "warning",
+                        req.error_type,
+                        req.stage or "EXEC",
+                        req.current_cursor or "",
+                        req.error_message[:500],
+                        req.stack_excerpt[:1500],
+                        now,
+                    ),
+                )
+                conn.execute(
+                    "UPDATE tasks SET last_error_summary = ? WHERE task_id = ?",
+                    (summary_line, req.task_id),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    return {"status": "ok", "task_id": req.task_id}
+
+
+def _terminate_pid_tree(pid: int) -> bool:
+    """Gracefully terminate a process and its children via psutil."""
+    if not pid or pid <= 0 or not psutil.pid_exists(pid):
+        return False
+    try:
+        parent = psutil.Process(pid)
+        procs = parent.children(recursive=True) + [parent]
+        for p in procs:
+            try:
+                p.terminate()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        _, alive = psutil.wait_procs(procs, timeout=2.0)
+        for p in alive:
+            try:
+                p.kill()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        return True
+    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+        return False
+
+
+@app.post("/api/v1/tasks/{task_id}/stop")
+def stop_task(task_id: str):
+    """Stop a running task (terminates local OS PID tree for real tasks, pauses simulated tasks)."""
+    now = time.time()
+    with _DB_LOCK:
+        conn = _get_conn()
+        try:
+            row = conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+            pid = int(row["pid"] or 0)
+            is_sim = int(row["is_simulated"] or 0)
+        finally:
+            conn.close()
+
+    terminated = False
+    if not is_sim and pid > 0:
+        terminated = _terminate_pid_tree(pid)
+
+    with _DB_LOCK:
+        conn = _get_conn()
+        try:
+            conn.execute(
+                """
+                UPDATE tasks SET
+                    status = 'stopped', rps = 0.0, stage = 'STOPPED_BY_USER',
+                    recent_log = ?, updated_at = ?, completed_at = ?
+                WHERE task_id = ?
+                """,
+                (
+                    f"由控制台手动停止 (PID {pid} 已终止)" if terminated else "由控制台手动停止任务",
+                    now,
+                    now,
+                    task_id,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (
+                    task_id, task_name, severity, error_type, stage,
+                    cursor_at_error, message, stack_excerpt, retry_count,
+                    is_simulated, created_at
+                ) VALUES (?, ?, 'info', 'TASK_STOPPED_BY_USER', 'CONTROL', ?, ?, '', 0, ?, ?)
+                """,
+                (
+                    task_id,
+                    row["name"],
+                    row["current_cursor"] or "",
+                    f"控制台手动停止任务（PID={pid}, terminated={terminated}）",
+                    is_sim,
+                    now,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return {"status": "stopped", "task_id": task_id, "pid": pid, "terminated": terminated}
+
+
+@app.post("/api/v1/tasks/{task_id}/restart")
+def restart_task(task_id: str):
+    """Restart a task: resumes simulated tasks or relaunches local OS process via restart_cmd/cmdline."""
+    now = time.time()
+    with _DB_LOCK:
+        conn = _get_conn()
+        try:
+            row = conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+            task = dict(row)
+        finally:
+            conn.close()
+
+    is_sim = int(task.get("is_simulated") or 0)
+    if is_sim:
+        with _DB_LOCK:
+            conn = _get_conn()
+            try:
+                conn.execute(
+                    """
+                    UPDATE tasks SET
+                        status = 'running', stage = 'RESTARTED',
+                        recent_log = '控制台已重新激活演示数据流', updated_at = ?, completed_at = NULL
+                    WHERE task_id = ?
+                    """,
+                    (now, task_id),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO events (
+                        task_id, task_name, severity, error_type, stage,
+                        cursor_at_error, message, stack_excerpt, retry_count,
+                        is_simulated, created_at
+                    ) VALUES (?, ?, 'info', 'TASK_RESTARTED_BY_USER', 'CONTROL', ?, ?, '', 0, 1, ?)
+                    """,
+                    (task_id, task["name"], task.get("current_cursor") or "", "控制台重启模拟流任务", now),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return {"status": "running", "task_id": task_id, "pid": 0, "restarted": True}
+
+    launch_cmd = (task.get("restart_cmd") or task.get("cmdline") or "").strip()
+    if not launch_cmd:
+        raise HTTPException(
+            status_code=400,
+            detail="该任务注册时未提供 cmdline 或 restart_cmd，无法由控制台直接拉起新进程。",
+        )
+
+    old_pid = int(task.get("pid") or 0)
+    if old_pid > 0:
+        _terminate_pid_tree(old_pid)
+
+    work_dir = (task.get("cwd") or "").strip()
+    if not work_dir or not Path(work_dir).exists():
+        work_dir = str(BASE_DIR)
+
+    popen_kwargs: dict[str, Any] = {
+        "cwd": work_dir,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "shell": True,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+
+    try:
+        proc = subprocess.Popen(launch_cmd, **popen_kwargs)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"拉起进程失败: {exc}") from exc
+
+    with _DB_LOCK:
+        conn = _get_conn()
+        try:
+            conn.execute(
+                """
+                UPDATE tasks SET
+                    status = 'running', pid = ?, stage = 'RESTARTED',
+                    recent_log = ?, updated_at = ?, completed_at = NULL
+                WHERE task_id = ?
+                """,
+                (proc.pid, f"控制台已重启进程 (新 PID {proc.pid})", now, task_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO events (
+                    task_id, task_name, severity, error_type, stage,
+                    cursor_at_error, message, stack_excerpt, retry_count,
+                    is_simulated, created_at
+                ) VALUES (?, ?, 'info', 'TASK_RESTARTED_BY_USER', 'CONTROL', ?, ?, ?, 0, 0, ?)
+                """,
+                (
+                    task_id,
+                    task["name"],
+                    task.get("current_cursor") or "",
+                    f"控制台重启任务: old_pid={old_pid} -> new_pid={proc.pid}",
+                    f"cwd={work_dir}\ncmd={launch_cmd}",
+                    now,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return {"status": "running", "task_id": task_id, "pid": proc.pid, "restarted": True}
+
+
+@app.get("/api/v1/tasks/{task_id}/detail")
+def get_task_detail(task_id: str):
+    """Return full metadata, live psutil process stats, and failure root-cause history for a task."""
+    with _DB_LOCK:
+        conn = _get_conn()
+        try:
+            row = conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+            task = dict(row)
+            events = [
+                dict(e)
+                for e in conn.execute(
+                    "SELECT * FROM events WHERE task_id = ? ORDER BY id DESC LIMIT 50", (task_id,)
+                ).fetchall()
+            ]
+        finally:
+            conn.close()
+
+    pid = int(task.get("pid") or 0)
+    live_process = None
+    if pid > 0 and psutil.pid_exists(pid):
+        try:
+            p = psutil.Process(pid)
+            live_process = {
+                "pid": pid,
+                "name": p.name(),
+                "status": p.status(),
+                "cpu_percent": round(p.cpu_percent(interval=None), 1),
+                "memory_mb": round(p.memory_info().rss / (1024 * 1024), 1),
+                "num_threads": p.num_threads(),
+                "cmdline": " ".join(p.cmdline())[:240],
+            }
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            live_process = None
+
+    latest_error = next((e for e in events if e["severity"] in ("error", "warning")), None)
+    return {
+        "task": task,
+        "live_process": live_process,
+        "latest_error": latest_error,
+        "events": events,
+    }
 
 
 def main() -> None:

@@ -8,6 +8,7 @@ const state = {
   rightTab: "events",
   selectedTaskId: null,
   selectedNodeId: null,
+  detailTaskId: null,
   snapshot: null,
   taskById: new Map(),
   eventSource: null,
@@ -39,6 +40,13 @@ const els = {
   sdkModal: document.getElementById("sdk-modal"),
   openSdkBtn: document.getElementById("btn-open-sdk"),
   closeSdkBtn: document.getElementById("btn-close-sdk"),
+  detailModal: document.getElementById("detail-modal"),
+  detailTitle: document.getElementById("detail-modal-title"),
+  detailBody: document.getElementById("detail-modal-body"),
+  detailBtnStop: document.getElementById("detail-btn-stop"),
+  detailBtnRestart: document.getElementById("detail-btn-restart"),
+  closeDetailBtn: document.getElementById("btn-close-detail"),
+  toastContainer: document.getElementById("toast-container"),
   tasksTbody: document.getElementById("tasks-tbody"),
   tasksCount: document.getElementById("tasks-count"),
   taskTooltip: document.getElementById("task-tooltip"),
@@ -72,8 +80,17 @@ function fmtAge(sec) {
 
 function fmtTime(unixTs) {
   if (!unixTs) return "--:--:--";
-  const d = new Date(unixTs * 1000);
-  return d.toLocaleTimeString("en-GB", { hour12: false });
+  return new Date(unixTs * 1000).toLocaleTimeString("en-GB", { hour12: false });
+}
+
+function showToast(msg, isError = false) {
+  const el = document.createElement("div");
+  el.className = `toast ${isError ? "error" : ""}`;
+  el.textContent = msg;
+  els.toastContainer.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, 3600);
 }
 
 function setRing(el, pct) {
@@ -112,6 +129,112 @@ function updateSelectionBanner() {
   }
 }
 
+async function refreshSnapshotNow() {
+  const res = await fetch(`/api/v1/dashboard/snapshot?category=${encodeURIComponent(state.category)}`);
+  if (res.ok) {
+    renderSnapshot(await res.json());
+  }
+}
+
+async function controlTask(taskId, action) {
+  const endpoint = action === "stop" ? `/api/v1/tasks/${encodeURIComponent(taskId)}/stop` : `/api/v1/tasks/${encodeURIComponent(taskId)}/restart`;
+  try {
+    const res = await fetch(endpoint, { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.detail || `操作失败 (${res.status})`, true);
+      return;
+    }
+    showToast(
+      action === "stop"
+        ? `任务 ${taskId} 已停止${data.terminated ? ` (PID ${data.pid} 已终止)` : ""}`
+        : `任务 ${taskId} 已重新启动${data.pid ? ` (新 PID ${data.pid})` : ""}`
+    );
+    await refreshSnapshotNow();
+    if (state.detailTaskId === taskId) {
+      await openTaskDetail(taskId);
+    }
+  } catch (err) {
+    showToast(`请求异常: ${err.message}`, true);
+  }
+}
+
+async function openTaskDetail(taskId) {
+  state.detailTaskId = taskId;
+  els.detailModal.classList.add("open");
+  els.detailBody.innerHTML = `<div class="empty-state">正在加载任务生命周期与失败原因详情...</div>`;
+  try {
+    const res = await fetch(`/api/v1/tasks/${encodeURIComponent(taskId)}/detail`);
+    if (!res.ok) {
+      els.detailBody.innerHTML = `<div class="empty-state">无法获取任务详情 (${res.status})</div>`;
+      return;
+    }
+    const data = await res.json();
+    const { task, live_process, latest_error, events } = data;
+    els.detailTitle.textContent = `${task.name} (${task.status.toUpperCase()})`;
+    els.detailBtnStop.disabled = !["running", "retrying", "stalled"].includes(task.status);
+    els.detailBtnRestart.disabled = false;
+
+    const rootCauseHtml = latest_error
+      ? `
+        <div class="root-cause-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="status-tag ${escapeHtml(latest_error.severity)}">最近异常根因: ${escapeHtml(latest_error.error_type)}</span>
+            <span class="mono" style="font-size:10.5px;color:var(--ink-muted);">发生于 ${fmtTime(latest_error.created_at)} · 阶段 ${escapeHtml(latest_error.stage)} · 游标 ${escapeHtml(latest_error.cursor_at_error || "-")}</span>
+          </div>
+          <div style="font-size:12.5px;color:#FFE4E6;font-weight:500;">${escapeHtml(latest_error.message)}</div>
+          ${latest_error.stack_excerpt ? `<pre class="code-block" style="margin-top:2px;">${escapeHtml(latest_error.stack_excerpt)}</pre>` : ""}
+        </div>
+      `
+      : `<div class="meter-card" style="border-left:3px solid var(--status-nominal);">当前任务尚无失败或告警记录（成功 ${fmtNum(task.success_records)} 条 / 失败 ${fmtNum(task.failed_records)} 条）。</div>`;
+
+    const eventsHtml = events.length
+      ? events
+          .map(
+            (ev) => `
+          <div class="event-card ${escapeHtml(ev.severity)}">
+            <div class="event-head">
+              <span class="status-tag ${escapeHtml(ev.severity)}">${escapeHtml(ev.error_type)}</span>
+              <span style="color:var(--ink-muted)">${fmtTime(ev.created_at)} · STAGE ${escapeHtml(ev.stage)} · CURSOR ${escapeHtml(ev.cursor_at_error || "-")}</span>
+            </div>
+            <div class="event-msg">${escapeHtml(ev.message)}</div>
+            ${ev.stack_excerpt ? `<div class="event-stack">${escapeHtml(ev.stack_excerpt)}</div>` : ""}
+          </div>
+        `
+          )
+          .join("")
+      : `<div class="empty-state">暂无事件流水</div>`;
+
+    els.detailBody.innerHTML = `
+      ${rootCauseHtml}
+      <div class="detail-meta-grid">
+        <div class="detail-kv">
+          <div class="detail-kv-label">任务用途注释 (Description)</div>
+          <div class="detail-kv-val">${escapeHtml(task.description || "未填写")}</div>
+        </div>
+        <div class="detail-kv">
+          <div class="detail-kv-label">四层数据血缘</div>
+          <div class="detail-kv-val">${escapeHtml(task.source_node)} → ${escapeHtml(task.worker_node)} → ${escapeHtml(task.model_name)} → ${escapeHtml(task.dataset_name)}</div>
+        </div>
+        <div class="detail-kv">
+          <div class="detail-kv-label">运行进程 / 工作目录</div>
+          <div class="detail-kv-val">PID: ${task.pid || 0} ${live_process ? `(存活 · CPU ${live_process.cpu_percent}% · ${live_process.memory_mb} MB · ${live_process.num_threads} 线程)` : "(未绑定实时本地进程)"}<br/>CWD: ${escapeHtml(task.cwd || "-")}</div>
+        </div>
+        <div class="detail-kv">
+          <div class="detail-kv-label">启动与重启命令</div>
+          <div class="detail-kv-val">${escapeHtml(task.restart_cmd || task.cmdline || "-")}</div>
+        </div>
+      </div>
+      <div>
+        <div class="kpi-sub" style="margin-bottom:6px;">任务异常与控制事件历史（最新 50 条）</div>
+        <div style="display:flex;flex-direction:column;gap:7px;max-height:240px;overflow-y:auto;">${eventsHtml}</div>
+      </div>
+    `;
+  } catch (err) {
+    els.detailBody.innerHTML = `<div class="empty-state">加载异常: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
 function renderSnapshot(data) {
   state.snapshot = data;
   state.taskById.clear();
@@ -120,7 +243,6 @@ function renderSnapshot(data) {
   }
   const { summary, host, topology, tasks, events } = data;
 
-  // 6 KPI Cards
   els.kpiRps.textContent = `${summary.total_rps.toFixed(1)} rec/s`;
   updateSparkline(summary.total_rps);
 
@@ -149,7 +271,6 @@ function renderSnapshot(data) {
   els.demoBtn.textContent = summary.demo_enabled ? "DEMO: ON" : "DEMO: OFF";
   els.demoBtn.className = `btn ${summary.demo_enabled ? "btn-demo-on" : ""}`;
 
-  // Topology Canvas
   flowCanvas.updateTopology(topology);
   els.flowMeta.textContent = `${topology.nodes.length} NODES / ${topology.edges.length} STREAMLINES`;
 
@@ -232,7 +353,7 @@ function renderRightPanel() {
     els.rightPanelBody.innerHTML = filtered
       .map(
         (ev) => `
-        <div class="event-card ${escapeHtml(ev.severity)}">
+        <div class="event-card ${escapeHtml(ev.severity)}" data-event-task-id="${escapeHtml(ev.task_id)}" title="点击查看该任务完整失败原因与控制面板">
           <div class="event-head">
             <span class="status-tag ${escapeHtml(ev.severity)}">${escapeHtml(ev.error_type)}</span>
             <span style="color:var(--ink-muted)">${escapeHtml(ev.task_name)} @ ${fmtTime(ev.created_at)}</span>
@@ -276,7 +397,7 @@ function renderRightPanel() {
 function renderTasks(tasks) {
   els.tasksCount.textContent = `${tasks.length} TASKS`;
   if (!tasks.length) {
-    els.tasksTbody.innerHTML = `<tr><td colspan="7" class="empty-state">暂无注册任务，点击右上角「+ 接入脚本」或开启 DEMO 数据流。</td></tr>`;
+    els.tasksTbody.innerHTML = `<tr><td colspan="7" class="empty-state">暂无注册任务，点击右上角「+ 多语言接入」或开启 DEMO 数据流。</td></tr>`;
     return;
   }
   els.tasksTbody.innerHTML = tasks
@@ -285,9 +406,9 @@ function renderTasks(tasks) {
       const total = Math.max(t.total_expected, t.processed_records, 1);
       const okPct = Math.min(100, (t.success_records / total) * 100);
       const errPct = Math.min(100 - okPct, (t.failed_records / total) * 100);
-      const pidLabel = t.pid && t.pid > 0 ? `PID ${t.pid}` : t.is_simulated ? "SIM" : "API";
       const etaText = t.eta_sec != null ? `ETA ${fmtAge(t.eta_sec)}` : t.stage;
       const descPreview = (t.description || "").trim() || `${t.source_node} -> ${t.dataset_name}`;
+      const isStoppable = ["running", "retrying", "stalled"].includes(t.status);
       return `
         <tr data-task-id="${escapeHtml(t.task_id)}" class="${selected ? "selected" : ""}">
           <td>
@@ -299,7 +420,7 @@ function renderTasks(tasks) {
           </td>
           <td>
             <span class="status-tag ${escapeHtml(t.status)}">
-              <span class="dot ${t.status === "running" ? "emerald pulse" : t.status === "failed" ? "crimson pulse" : t.status === "completed" ? "cyan" : "amber pulse"}"></span>
+              <span class="dot ${t.status === "running" ? "emerald pulse" : t.status === "failed" ? "crimson pulse" : t.status === "completed" ? "cyan" : t.status === "stopped" ? "" : "amber pulse"}"></span>
               ${escapeHtml(t.status)}
             </span>
           </td>
@@ -329,9 +450,12 @@ function renderTasks(tasks) {
             <div style="color:var(--accent-cyan)">${t.rps.toFixed(1)} rec/s</div>
             <div class="task-sub">${escapeHtml(etaText)} | ${escapeHtml(t.current_cursor)}</div>
           </td>
-          <td class="mono">
-            <div>${pidLabel}</div>
-            <div class="task-sub">${t.process_mem_mb != null ? `${t.process_mem_mb} MB` : `HB ${t.heartbeat_age_sec}s`}</div>
+          <td>
+            <div class="task-actions">
+              <button type="button" class="btn-mini detail" data-action="detail" data-id="${escapeHtml(t.task_id)}">详情</button>
+              <button type="button" class="btn-mini stop" data-action="stop" data-id="${escapeHtml(t.task_id)}" ${isStoppable ? "" : "disabled"}>停止</button>
+              <button type="button" class="btn-mini restart" data-action="restart" data-id="${escapeHtml(t.task_id)}">重启</button>
+            </div>
           </td>
         </tr>
       `;
@@ -342,6 +466,9 @@ function renderTasks(tasks) {
 function showTaskTooltip(task, clientX, clientY) {
   if (!task || !els.taskTooltip) return;
   const desc = (task.description || "").trim() || "暂未填写任务说明（接入时传入 description 字段即可展示详细用途注释）";
+  const errBanner = task.last_error_summary
+    ? `<div style="color:#FB7185;"><strong>最近异常:</strong> ${escapeHtml(task.last_error_summary)}</div>`
+    : "";
   els.taskTooltip.innerHTML = `
     <div class="task-tooltip-head">
       <span class="task-tooltip-title">${escapeHtml(task.name)}</span>
@@ -349,10 +476,10 @@ function showTaskTooltip(task, clientX, clientY) {
     </div>
     <div class="task-tooltip-desc">${escapeHtml(desc)}</div>
     <div class="task-tooltip-meta">
+      ${errBanner}
       <div><strong>数据链路:</strong> ${escapeHtml(task.source_node)} → ${escapeHtml(task.worker_node)} → ${escapeHtml(task.model_name)} → ${escapeHtml(task.dataset_name)}</div>
-      <div><strong>当前阶段:</strong> ${escapeHtml(task.stage)} | <strong>游标:</strong> ${escapeHtml(task.current_cursor || "-")}</div>
+      <div><strong>当前阶段:</strong> ${escapeHtml(task.stage)} | <strong>游标:</strong> ${escapeHtml(task.current_cursor || "-")} | <strong>PID:</strong> ${task.pid || "-"}</div>
       <div><strong>最近日志:</strong> ${escapeHtml(task.recent_log || "-")}</div>
-      ${task.cmdline ? `<div><strong>启动命令:</strong> ${escapeHtml(task.cmdline)}</div>` : ""}
     </div>
   `;
   els.taskTooltip.style.display = "block";
@@ -424,7 +551,29 @@ document.querySelectorAll(".sub-tab[data-right-tab]").forEach((btn) => {
   });
 });
 
+// Multi-Language SDK Modal Tabs
+document.querySelectorAll("[data-sdk-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const key = btn.dataset.sdkTab;
+    document.querySelectorAll("[data-sdk-tab]").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    document.querySelectorAll("[data-sdk-pane]").forEach((p) => {
+      p.classList.toggle("active", p.dataset.sdkPane === key);
+    });
+  });
+});
+
 els.tasksTbody.addEventListener("click", (e) => {
+  const actionBtn = e.target.closest("button[data-action]");
+  if (actionBtn) {
+    e.stopPropagation();
+    hideTaskTooltip();
+    const tid = actionBtn.dataset.id;
+    const action = actionBtn.dataset.action;
+    if (action === "detail") openTaskDetail(tid);
+    else if (action === "stop" || action === "restart") controlTask(tid, action);
+    return;
+  }
   const row = e.target.closest("tr[data-task-id]");
   if (!row) return;
   const tid = row.dataset.taskId;
@@ -434,7 +583,17 @@ els.tasksTbody.addEventListener("click", (e) => {
   updateSelectionBanner();
 });
 
+els.rightPanelBody.addEventListener("click", (e) => {
+  const card = e.target.closest(".event-card[data-event-task-id]");
+  if (!card) return;
+  openTaskDetail(card.dataset.eventTaskId);
+});
+
 els.tasksTbody.addEventListener("mousemove", (e) => {
+  if (e.target.closest("button[data-action]")) {
+    hideTaskTooltip();
+    return;
+  }
   const row = e.target.closest("tr[data-task-id]");
   if (!row) {
     hideTaskTooltip();
@@ -456,8 +615,20 @@ els.resetBtn.addEventListener("click", () => {
 
 els.demoBtn.addEventListener("click", async () => {
   await fetch("/api/v1/simulator/toggle", { method: "POST" });
-  const res = await fetch(`/api/v1/dashboard/snapshot?category=${encodeURIComponent(state.category)}`);
-  renderSnapshot(await res.json());
+  await refreshSnapshotNow();
+});
+
+els.detailBtnStop.addEventListener("click", () => state.detailTaskId && controlTask(state.detailTaskId, "stop"));
+els.detailBtnRestart.addEventListener("click", () => state.detailTaskId && controlTask(state.detailTaskId, "restart"));
+els.closeDetailBtn.addEventListener("click", () => {
+  state.detailTaskId = null;
+  els.detailModal.classList.remove("open");
+});
+els.detailModal.addEventListener("click", (e) => {
+  if (e.target === els.detailModal) {
+    state.detailTaskId = null;
+    els.detailModal.classList.remove("open");
+  }
 });
 
 els.openSdkBtn.addEventListener("click", () => els.sdkModal.classList.add("open"));
@@ -466,9 +637,5 @@ els.sdkModal.addEventListener("click", (e) => {
   if (e.target === els.sdkModal) els.sdkModal.classList.remove("open");
 });
 
-fetch(`/api/v1/dashboard/snapshot?category=${encodeURIComponent(state.category)}`)
-  .then((r) => r.json())
-  .then(renderSnapshot)
-  .catch(() => {});
-
+refreshSnapshotNow().catch(() => {});
 connectStream();

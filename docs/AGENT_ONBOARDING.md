@@ -95,10 +95,15 @@ curl -s http://127.0.0.1:8765/health
   "target_node": "spider-core.craw_bid_info",
   "dataset_name": "spider-core.craw_bid_info",
   "total_expected": 5000,
-  "description": "抓取中国政府采购网招标公告并去重落库到 spider-core.craw_bid_info"
+  "description": "抓取中国政府采购网招标公告并去重落库到 spider-core.craw_bid_info",
+  "cwd": "/path/to/project",
+  "restart_cmd": "python spiders/bid_notice.py --pages 200"
 }
 ```
-> 仅 `task_id` 和 `name` 为必填，但强烈建议完整提供其余字段与简明中文 **`description`（任务用途注释）**——该注释会直接显示在大屏任务行与鼠标悬停浮窗中，方便一眼识别每个后台脚本的业务用途。
+> 仅 `task_id` 和 `name` 为必填；如果希望在大屏上支持**一键重启**，请传入 `cwd` 和 `cmdline`（或 `restart_cmd`）。若想进一步省去先注册步骤，可直接调用单接口 **`POST /api/v1/tasks/report`**（自动注册 + 更新进度 + 可选附带 `error_message`）。
+
+### 4.0 极简单接口自动建档上报 `POST /api/v1/tasks/report`
+适合 Bash / PowerShell / 简单脚本在 1 次 HTTP 调用内完成注册与状态汇报（`sdks/` 目录已内置 Python / Node.js / Go / Bash / PowerShell 零依赖客户端）。
 
 ### 4.2 上报进度心跳 `POST /api/v1/tasks/{task_id}/heartbeat`
 注意：**REST 接口接收的是累计总值（Cumulative Totals）**，而非单次增量（使用 `monitor_sdk.MonitorTask.tick()` 时 SDK 会自动帮你累加 `*_delta`）。
@@ -147,6 +152,11 @@ curl -s http://127.0.0.1:8765/health
   "summary": "Finished 5000 rows; 15 rows quarantined"
 }
 ```
+
+### 4.5 任务控制与排查接口（供运维/智能体联动）
+- `POST /api/v1/tasks/{task_id}/stop` — 停止任务（真实任务会终止对应 PID 进程树）
+- `POST /api/v1/tasks/{task_id}/restart` — 重启任务（使用注册时的 `cwd` + `restart_cmd`/`cmdline` 重新拉起）
+- `GET /api/v1/tasks/{task_id}/detail` — 获取任务完整元数据、存活进程资源与最新失败根因/堆栈历史
 
 ---
 

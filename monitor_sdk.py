@@ -97,6 +97,8 @@ class MonitorTask:
         cmdline: Optional[str] = None,
         pid: Optional[int] = None,
         description: str = "",
+        cwd: Optional[str] = None,
+        restart_cmd: Optional[str] = None,
     ) -> None:
         self.client = MonitorClient(base_url=monitor_url)
         self.task_id = task_id or f"task-{uuid.uuid4().hex[:10]}"
@@ -110,7 +112,13 @@ class MonitorTask:
         self.model_name = model_name
         self.model_provider = model_provider
         self.pid = pid if pid is not None else os.getpid()
-        self.cmdline = cmdline or " ".join(sys.argv)
+        if cmdline:
+            self.cmdline = cmdline
+        else:
+            argv_str = " ".join(sys.argv)
+            self.cmdline = f"{sys.executable} {argv_str}" if sys.argv and sys.argv[0].endswith(".py") else argv_str
+        self.cwd = cwd or os.getcwd()
+        self.restart_cmd = restart_cmd or self.cmdline
         self.description = description[:500]
 
         self.processed_records = 0
@@ -164,6 +172,8 @@ class MonitorTask:
                 "dataset_name": self.dataset_name,
                 "total_expected": self.total_expected,
                 "description": self.description,
+                "cwd": self.cwd,
+                "restart_cmd": self.restart_cmd,
             }
         )
 

@@ -29,7 +29,7 @@
             </svg>
             <div>
               <h1 class="brand-name">CRAWLER FLOW</h1>
-              <div class="brand-sub">本地数据流转与任务监控平台</div>
+              <div class="brand-sub">本地多语言数据流转与任务控制中心</div>
             </div>
           </div>
 
@@ -65,7 +65,7 @@
           <span id="vital-clock" class="clock-pill">--:--:--</span>
           <button type="button" id="btn-reset-selection" class="btn" style="display:none;">清除选中</button>
           <button type="button" id="btn-demo-toggle" class="btn btn-demo-on">DEMO: ON</button>
-          <button type="button" id="btn-open-sdk" class="btn btn-primary">+ 接入脚本</button>
+          <button type="button" id="btn-open-sdk" class="btn btn-primary">+ 多语言接入</button>
         </div>
       </header>
 
@@ -171,7 +171,7 @@
               <div id="bar-cpu" class="kpi-bar-indigo" style="width:0%"></div>
             </div>
             <div class="kpi-foot" style="margin-top:5px;">
-              <span id="kpi-mem-pct">内存占用 --%</span>
+              <span id="kpi-mem-pct">物理内存占用 --%</span>
             </div>
           </div>
         </article>
@@ -242,14 +242,14 @@
 
       <!-- Lower 3-Column Operational Deck -->
       <section class="lower-deck">
-        <!-- Left: Task Execution Table -->
+        <!-- Left: Task Execution Table with Stop/Restart/Detail -->
         <article class="card-panel deck-card">
           <div class="card-header">
             <div class="card-title-group">
-              <h2 class="card-title">已注册任务执行明细</h2>
+              <h2 class="card-title">已注册任务执行与控制</h2>
               <span id="tasks-count" class="card-subtitle">0 TASKS</span>
             </div>
-            <span class="card-subtitle">悬停任务行查看用途注释</span>
+            <span class="card-subtitle">悬停看注释 · 支持停止/重启/报错排查</span>
           </div>
           <div class="table-wrap">
             <table class="task-table">
@@ -261,7 +261,7 @@
                   <th>数据集进度</th>
                   <th>成功 / 失败</th>
                   <th>流速 &amp; 游标</th>
-                  <th>进程</th>
+                  <th>控制与排查</th>
                 </tr>
               </thead>
               <tbody id="tasks-tbody"></tbody>
@@ -302,57 +302,146 @@
     <!-- Floating Task Purpose Hover Tooltip -->
     <div id="task-tooltip" class="task-tooltip" role="tooltip"></div>
 
-    <!-- Script Registration Guide Modal -->
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Task Failure Root-Cause & Lifecycle Detail Modal -->
+    <div id="detail-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <div class="card-subtitle" style="color:var(--accent-cyan);">TASK DIAGNOSTICS &amp; LIFECYCLE CONTROL</div>
+            <h2 id="detail-modal-title" class="card-title" style="font-size:15px;margin-top:4px;">任务详情与失败原因追踪</h2>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" id="detail-btn-stop" class="btn-mini stop" style="padding:5px 10px;font-size:11px;">停止任务</button>
+            <button type="button" id="detail-btn-restart" class="btn-mini restart" style="padding:5px 10px;font-size:11px;">重启任务</button>
+            <button type="button" id="btn-close-detail" class="btn">关闭</button>
+          </div>
+        </div>
+        <div id="detail-modal-body" style="display:flex;flex-direction:column;gap:12px;"></div>
+      </div>
+    </div>
+
+    <!-- Multi-Language Script Integration Modal -->
     <div id="sdk-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sdk-modal-title">
       <div class="modal-card">
         <div class="modal-head">
           <div>
-            <div class="card-subtitle" style="color:var(--accent-cyan);">SCRIPT REGISTRATION PROTOCOL</div>
+            <div class="card-subtitle" style="color:var(--accent-cyan);">MINIMAL-COST MULTI-LANGUAGE INTEGRATION</div>
             <h2 id="sdk-modal-title" class="card-title" style="font-size:15px;margin-top:4px;">
-              如何将本地后台爬虫与脚本接入监控大屏
+              零门槛接入任意语言脚本（支持自动注册、重启与报错追踪）
             </h2>
           </div>
           <button type="button" id="btn-close-sdk" class="btn">关闭</button>
         </div>
 
-        <div>
-          <div class="kpi-sub">方式 1：零改代码 CLI 包装器（支持 --description 写入鼠标悬停任务注释）</div>
-          <pre class="code-block">python monitor_sdk.py wrap \
-  --name "bid_spider" --category crawler \
-  --source "web.ccgp.gov.cn" --dataset "spider-core.craw_bid_info" \
-  --model "Playwright-Stealth-DOM" --expected 5000 \
-  --description "抓取政府采购网招标公告并去重写入核心表" \
-  -- python your_existing_spider.py</pre>
+        <div class="sdk-tab-bar" role="tablist">
+          <button type="button" class="sub-tab active" data-sdk-tab="report">1行极简上报</button>
+          <button type="button" class="sub-tab" data-sdk-tab="python">Python SDK</button>
+          <button type="button" class="sub-tab" data-sdk-tab="node">Node.js / TS</button>
+          <button type="button" class="sub-tab" data-sdk-tab="go">Go</button>
+          <button type="button" class="sub-tab" data-sdk-tab="shell">Bash / PowerShell</button>
+          <button type="button" class="sub-tab" data-sdk-tab="cli">CLI 零代码包装</button>
         </div>
 
-        <div>
-          <div class="kpi-sub">方式 2：Python SDK（支持 description 任务注释、游标与模型速率）</div>
+        <div class="sdk-pane active" data-sdk-pane="report">
+          <div class="kpi-sub">无需先调用 register！任意语言发一个 POST 到 /api/v1/tasks/report 即可自动建档并更新进度：</div>
+          <pre class="code-block">POST http://127.0.0.1:8765/api/v1/tasks/report
+Content-Type: application/json
+
+{
+  "task_id": "my-service-01",
+  "name": "order_sync_worker",
+  "category": "etl_sync",
+  "status": "running",
+  "pid": 12456,
+  "cwd": "/path/to/project",
+  "cmdline": "python sync_worker.py",
+  "source_node": "mysql.orders",
+  "model_name": "SQLAlchemy-Stream",
+  "dataset_name": "dw.dwd_orders",
+  "processed_records": 1200,
+  "success_records": 1195,
+  "failed_records": 5,
+  "total_expected": 5000,
+  "description": "增量同步订单表并写入数仓 dw.dwd_orders"
+}</pre>
+        </div>
+
+        <div class="sdk-pane" data-sdk-pane="python">
+          <div class="kpi-sub">引入零依赖 monitor_sdk.py（自动记录 pid / cwd / restart_cmd，支持大屏一键停止和重启）：</div>
           <pre class="code-block">from monitor_sdk import MonitorTask
 
 with MonitorTask(
+    task_id="policy-llm-01",
     name="policy_llm_extractor",
     category="llm_extract",
     source_node="49.datacenter-policy-v2",
     dataset_name="d_policy_enterprise_extract",
     total_expected=12000,
     model_name="DeepSeek-V3-0324",
-    model_provider="deepseek-api",
-    description="扫描政策库原文并调用 DeepSeek-V3 结构化抽取申报条件",
+    description="扫描政策原文并调用 DeepSeek-V3 抽取申报条件",
 ) as task:
     task.tick(processed_delta=50, success_delta=49, failed_delta=1,
               current_cursor="id=5050", model_tokens_per_sec=2800)</pre>
         </div>
 
-        <div>
-          <div class="kpi-sub">方式 3：跨语言 HTTP REST 上报（register 请求携带 description 字段）</div>
-          <pre class="code-block">POST http://127.0.0.1:8765/api/v1/tasks/register
-POST http://127.0.0.1:8765/api/v1/tasks/{task_id}/heartbeat
-POST http://127.0.0.1:8765/api/v1/tasks/{task_id}/event</pre>
+        <div class="sdk-pane" data-sdk-pane="node">
+          <div class="kpi-sub">零依赖 ES Module（sdks/node/crawler_flow.mjs，基于 Node 18+ 原生 fetch，1.5s Fail-Open）：</div>
+          <pre class="code-block">import { MonitorTask, reportTask } from "./sdks/node/crawler_flow.mjs";
+
+const task = new MonitorTask({
+  taskId: "node-news-spider",
+  name: "news_api_harvester",
+  category: "crawler",
+  sourceNode: "api.news.local",
+  datasetName: "news_articles",
+  modelName: "Node-Fetch-JSON",
+  totalExpected: 1000,
+  description: "抓取新闻 API 并结构化写入 news_articles",
+});
+await task.register();
+await task.tick({ successDelta: 48, failedDelta: 2, cursor: "page=2" });
+await task.complete("completed", "Done");</pre>
         </div>
 
-        <div>
-          <div class="kpi-sub">立即体验：在另一个终端启动真实独立子进程观察 PID 与流向变化</div>
-          <pre class="code-block">python monitor_sdk.py demo-job --name "real_local_spider" --expected 1200</pre>
+        <div class="sdk-pane" data-sdk-pane="go">
+          <div class="kpi-sub">零依赖 Go SDK（sdks/go/crawlerflow.go，仅使用 Go 标准库 net/http）：</div>
+          <pre class="code-block">task := crawlerflow.NewTask(crawlerflow.TaskConfig{
+    TaskID:        "go-etl-01",
+    Name:          "kafka_clickhouse_sink",
+    Category:      "etl_sync",
+    SourceNode:    "kafka.events",
+    DatasetName:   "ck.events_raw",
+    ModelName:     "Go-Batch-Sink",
+    TotalExpected: 50000,
+    Description:   "消费 Kafka 事件流并批量写入 ClickHouse",
+})
+task.Register()
+task.Tick(500, 0, "offset=12500", "FLUSH", "Committed 500 rows")
+task.Complete("completed", "Finished")</pre>
+        </div>
+
+        <div class="sdk-pane" data-sdk-pane="shell">
+          <div class="kpi-sub">Bash 与 PowerShell 零依赖脚本助手（sdks/shell/crawler_flow.sh &amp; crawler_flow.ps1）：</div>
+          <pre class="code-block"># Bash / Linux / macOS:
+source sdks/shell/crawler_flow.sh
+cf_report "bash-backup-01" "daily_dump" 320 320 0 1000 "batch_script" "每日全量冷备归档"
+
+# Windows PowerShell:
+. .\sdks\shell\crawler_flow.ps1
+Send-CrawlerFlowReport -TaskId "ps-sync-01" -Name "win_archive_sync" -Processed 200 -Success 200 -Expected 500 -Description "Windows 定时归档同步"</pre>
+        </div>
+
+        <div class="sdk-pane" data-sdk-pane="cli">
+          <div class="kpi-sub">无需修改原脚本一行代码，直接包装任意命令行启动：</div>
+          <pre class="code-block">python monitor_sdk.py wrap \
+  --name "bid_spider" --category crawler \
+  --source "web.ccgp.gov.cn" --dataset "spider-core.craw_bid_info" \
+  --model "Playwright-Stealth-DOM" --expected 5000 \
+  --description "抓取政府采购网招标公告并去重写入核心表" \
+  -- python your_existing_spider.py</pre>
         </div>
       </div>
     </div>

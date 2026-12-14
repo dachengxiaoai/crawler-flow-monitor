@@ -78,14 +78,19 @@ with MonitorTask(
     )
 ```
 
-### 3. 跨语言 HTTP REST 上报
+### 3. 1行极简上报 & 多语言零依赖 SDK
 
-任何 Node.js / Go / PowerShell / Shell 脚本均可直接调用本地 HTTP 接口（上报失败不会阻塞业务脚本）：
+任何语言无需先注册，只需向 `POST /api/v1/tasks/report` 发送一次 JSON 即可自动建档并更新进度；同时仓库在 `sdks/` 下提供了开箱即用的多语言零依赖客户端：
 
-- `POST /api/v1/tasks/register` — 注册任务元数据、模型绑定、目标数据集总量与 OS PID
-- `POST /api/v1/tasks/{task_id}/heartbeat` — 推送进度、成功/失败条数、游标、吞吐与模型速率
-- `POST /api/v1/tasks/{task_id}/event` — 上报失败异常堆栈、错误码与重试状态
-- `POST /api/v1/tasks/{task_id}/complete` — 标记任务完成或失败终止
+- **Python**：`monitor_sdk.py`（`MonitorTask` 上下文管理器 + `wrap` CLI 包装）
+- **Node.js / TypeScript**：`sdks/node/crawler_flow.mjs`（原生 `fetch`，1.5s Fail-Open）
+- **Go**：`sdks/go/crawlerflow.go`（纯标准库 `net/http`）
+- **Bash / PowerShell**：`sdks/shell/crawler_flow.sh`、`sdks/shell/crawler_flow.ps1`
+
+### 4. 任务生命周期控制与失败原因排查
+
+- **控制台一键停止 / 重启**：任务注册时携带 `cwd` 与 `cmdline`（或 `restart_cmd`），即可在前端界面一键停止进程树或重新拉起任务（对应接口 `POST /api/v1/tasks/{task_id}/stop` 与 `/restart`）。
+- **失败根因排查**：点击任意任务行的「详情」按钮或右侧异常卡片，可查看完整失败原因、错误阶段、出错游标与堆栈详情（`GET /api/v1/tasks/{task_id}/detail`）。
 
 ## 独立进程实测
 

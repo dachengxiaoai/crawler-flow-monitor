@@ -16,6 +16,7 @@ const STATUS_OVERRIDE = {
   retrying: { main: "#FBBF24", bg: "rgba(245, 158, 11, 0.18)", border: "rgba(251, 191, 36, 0.52)" },
   stalled: { main: "#FBBF24", bg: "rgba(245, 158, 11, 0.18)", border: "rgba(251, 191, 36, 0.52)" },
   failed: { main: "#FB7185", bg: "rgba(244, 63, 94, 0.20)", border: "rgba(251, 113, 133, 0.58)" },
+  stopped: { main: "#75849A", bg: "rgba(117, 132, 154, 0.15)", border: "rgba(148, 163, 184, 0.32)" },
 };
 
 export class SynopticFlowCanvas {
