@@ -1019,6 +1019,7 @@ def agent_spec():
         },
         "sdks": {
             "python": str(BASE_DIR / "monitor_sdk.py"),
+            "java": str(BASE_DIR / "sdks" / "java" / "CrawlerFlowClient.java"),
             "nodejs": str(BASE_DIR / "sdks" / "node" / "crawler_flow.mjs"),
             "go": str(BASE_DIR / "sdks" / "go" / "crawlerflow.go"),
             "bash": str(BASE_DIR / "sdks" / "shell" / "crawler_flow.sh"),

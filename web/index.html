@@ -340,6 +340,7 @@
           <button type="button" class="sub-tab active" data-sdk-tab="report">1行极简上报</button>
           <button type="button" class="sub-tab" data-sdk-tab="python">Python SDK</button>
           <button type="button" class="sub-tab" data-sdk-tab="node">Node.js / TS</button>
+          <button type="button" class="sub-tab" data-sdk-tab="java">Java / Spring</button>
           <button type="button" class="sub-tab" data-sdk-tab="go">Go</button>
           <button type="button" class="sub-tab" data-sdk-tab="shell">Bash / PowerShell</button>
           <button type="button" class="sub-tab" data-sdk-tab="cli">CLI 零代码包装</button>
@@ -404,6 +405,22 @@ const task = new MonitorTask({
 await task.register();
 await task.tick({ successDelta: 48, failedDelta: 2, cursor: "page=2" });
 await task.complete("completed", "Done");</pre>
+        </div>
+
+        <div class="sdk-pane" data-sdk-pane="java">
+          <div class="kpi-sub">零依赖 Java 11+ SDK（sdks/java/CrawlerFlowClient.java，基于内置 HttpClient 异步 Fail-Open）：</div>
+          <pre class="code-block">try (var task = new CrawlerFlowClient.Builder("java-order-sync", "order_sync_job")
+        .category("etl_sync")
+        .sourceNode("mysql.prod.orders")
+        .modelName("SpringBatch-JDBC")
+        .datasetName("dw.dwd_orders")
+        .totalExpected(5000)
+        .description("每小时增量同步订单主表并写入数仓 dw.dwd_orders")
+        .build()) {
+    task.register();
+    task.tick(100, 99, 1, "order_id=100", "BATCH_UPSERT", "Synced 99/100");
+    task.complete("completed", "Finished");
+}</pre>
         </div>
 
         <div class="sdk-pane" data-sdk-pane="go">

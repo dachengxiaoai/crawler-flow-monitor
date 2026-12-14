@@ -83,6 +83,7 @@ with MonitorTask(
 任何语言无需先注册，只需向 `POST /api/v1/tasks/report` 发送一次 JSON 即可自动建档并更新进度；同时仓库在 `sdks/` 下提供了开箱即用的多语言零依赖客户端：
 
 - **Python**：`monitor_sdk.py`（`MonitorTask` 上下文管理器 + `wrap` CLI 包装）
+- **Java / Spring Boot**：`sdks/java/CrawlerFlowClient.java`（JDK 11+ 原生 `HttpClient`，零第三方依赖）
 - **Node.js / TypeScript**：`sdks/node/crawler_flow.mjs`（原生 `fetch`，1.5s Fail-Open）
 - **Go**：`sdks/go/crawlerflow.go`（纯标准库 `net/http`）
 - **Bash / PowerShell**：`sdks/shell/crawler_flow.sh`、`sdks/shell/crawler_flow.ps1`
